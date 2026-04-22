@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Galactic Shooter 3D</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Courier New', Courier, monospace; }
+        canvas { display: block; }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #0ff;
+            font-size: 20px;
+            pointer-events: none;
+            text-shadow: 0 0 5px #0ff;
+        }
+        #gameover {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #f00;
+            font-size: 40px;
+            text-align: center;
+            display: none;
+            text-shadow: 0 0 10px #f00;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 20px;
+            border: 2px solid #f00;
+        }
+        button {
+            background: #f00;
+            color: #fff;
+            border: none;
+            padding: 10px 20px;
+            font-size: 20px;
+            cursor: pointer;
+            margin-top: 10px;
+            font-family: inherit;
+        }
+        button:hover { background: #fff; color: #f00; }
+        #instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            color: #aaa;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    Счет: <span id="score">0</span><br>
+    Здоровье: <span id="health">100</span>%
+</div>
+
+<div id="gameover">
+    <div>МИССИЯ ПРОВАЛЕНА</div>
+    <div style="font-size: 20px; margin: 10px 0;">Финальный счет: <span id="finalScore">0</span></div>
+    <button onclick="location.reload()">ЗАНОВО</button>
+</div>
+
+<div id="instructions">
+    WASD / Стрелки - Движение | Пробел - Огонь | Мышь - Прицеливание
+</div>
+
+<script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+    }
+  }
+</script>
+
+<script type="module">
+    import * as THREE from 'three';
+
+    // --- НАСТРОЙКИ ИГРЫ ---
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x000000, 0.002);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.z = 5;
+    camera.position.y = 2;
+    camera.rotation.x = -0.2;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    // --- СВЕТ ---
+    const ambientLight = new THREE.AmbientLight(0x404040, 2); 
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+    dirLight.position.set(0, 10, 5);
+    scene.add(dirLight);
+
+    // --- ИГРОК ---
+    const playerGeometry = new THREE.ConeGeometry(0.5, 2, 8);
+    playerGeometry.rotateX(Math.PI / 2);
+    const playerMaterial = new THREE.MeshStandardMaterial({ color: 0x00ffff, emissive: 0x004444, roughness: 0.4 });
+    const player = new THREE.Mesh(playerGeometry, playerMaterial);
+    scene.add(player);
+
+    // Двигатели
+    const engineGeo = new THREE.BufferGeometry();
+    const engineCount = 20;
+    const enginePos = new Float32Array(engineCount * 3);
+    engineGeo.setAttribute('position', new THREE.BufferAttribute(enginePos, 3));
+    const engineMat = new THREE.PointsMaterial({ color: 0xffaa00, size: 0.2 });
+    const engineParticles = new THREE.Points(engineGeo, engineMat);
+    player.add(engineParticles);
+
+    // ЗВЕЗДЫ
+    const starsGeo = new THREE.BufferGeometry();
+    const starCount = 2000;
+    const starPos = new Float32Array(starCount * 3);
+    for(let i=0; i<starCount*3; i++) {
+        starPos[i] = (Math.random() - 0.5) * 200;
+    }
+    starsGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starsMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.1 });
+    const stars = new THREE.Points(starsGeo, starsMat);
+    scene.add(stars);
+
+    // ПУЛИ
+    const bullets = [];
+    const bulletGeo = new THREE.SphereGeometry(0.1, 4, 4);
+    const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+
+    function shoot() {
+        if (gameOver) return;
+        const bullet = new THREE.Mesh(bulletGeo, bulletMat);
+        bullet.position.copy(player.position);
+        bullet.position.y += 0.5;
+        bullet.quaternion.copy(player.quaternion);
+        
+        const direction = new THREE.Vector3(0, 0, -1);
+        direction.applyQuaternion(player.quaternion);
+        
+        bullet.userData = { velocity: direction.multiplyScalar(2) };
+        scene.add(bullet);
+        bullets.push(bullet);
+    }
+
+    // ВРАГИ
+    const enemies = [];
+    const enemyGeo = new THREE.BoxGeometry(1, 1, 1);
+    const enemyMat = new THREE.MeshStandardMaterial({ color: 0xff0000, roughness: 0.2 });
+
+    function spawnEnemy() {
+        if (gameOver) return;
+        const enemy = new THREE.Mesh(enemyGeo, enemyMat);
+        
+        const angle = Math.random() * Math.PI * 2;
+        const radius = 10 + Math.random() * 20;
+        enemy.position.x = Math.cos(angle) * radius;
+        enemy.position.y = (Math.random() - 0.5) * 10;
+        enemy.position.z = player.position.z - 50 - Math.random() * 20;
+        
+        enemy.userData = { 
+            speed: 0.2 + Math.random() * 0.3,
+            rotSpeed: { x: Math.random()*0.1, y: Math.random()*0.1 }
+        };
+        
+        scene.add(enemy);
+        enemies.push(enemy);
+    }
+
+    setInterval(spawnEnemy, 1000);
+
+    // УПРАВЛЕНИЕ
+    const keys = { w: false, a: false, s: false, d: false, space: false };
+    
+    document.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.w = true;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.a = true;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.s = true;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.d = true;
+        if (e.code === 'Space') {
+            if (!keys.space) shoot();
+            keys.space = true;
+        }
+    });
+
+    document.addEventListener('keyup', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.w = false;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.a = false;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.s = false;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.d = false;
+        if (e.code === 'Space') keys.space = false;
+    });
+
+    document.addEventListener('mousemove', (e) => {
+        if (gameOver) return;
+        const mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+        const mouseY = -(e.clientY / window.innerHeight) * 2 + 1;
+        
+        player.rotation.z = -mouseX * 0.8;
+        player.rotation.x = -mouseY * 0.5 + Math.PI/2;
+    });
+
+    // ЛОГИКА
+    let score = 0;
+    let health = 100;
+    let gameOver = false;
+    const scoreEl = document.getElementById('score');
+    const healthEl = document.getElementById('health');
+    const finalScoreEl = document.getElementById('finalScore');
+    const gameoverEl = document.getElementById('gameover');
+
+    function update() {
+        if (gameOver) return;
+
+        const speed = 0.15;
+        if (keys.w) player.position.z -= speed;
+        if (keys.s) player.position.z += speed;
+        if (keys.a) player.position.x -= speed;
+        if (keys.d) player.position.x += speed;
+
+        player.position.x = Math.max(-20, Math.min(20, player.position.x));
+        player.position.y = Math.max(-10, Math.min(10, player.position.y));
+
+        camera.position.x += (player.position.x - camera.position.x) * 0.1;
+        camera.position.z = player.position.z + 5;
+        camera.position.y = player.position.y + 2;
+
+        const positions = engineParticles.geometry.attributes.position.array;
+        for(let i=0; i<engineCount; i++) {
+            positions[i*3] = (Math.random() - 0.5) * 0.5;
+            positions[i*3+1] = (Math.random() - 0.5) * 0.5 - 1;
+            positions[i*3+2] = (Math.random() - 0.5) * 0.5 - 2;
+        }
+        engineParticles.geometry.attributes.position.needsUpdate = true;
+
+        for (let i = bullets.length - 1; i >= 0; i--) {
+            const b = bullets[i];
+            b.position.add(b.userData.velocity);
+            
+            if (b.position.z < player.position.z - 100) {
+                scene.remove(b);
+                bullets.splice(i, 1);
+            }
+        }
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const e = enemies[i];
+            e.position.z += e.userData.speed;
+            e.rotation.x += e.userData.rotSpeed.x;
+            e.rotation.y += e.userData.rotSpeed.y;
+
+            for (let j = bullets.length - 1; j >= 0; j--) {
+                const b = bullets[j];
+                if (b.position.distanceTo(e.position) < 1.0) {
+                    scene.remove(e);
+                    enemies.splice(i, 1);
+                    scene.remove(b);
+                    bullets.splice(j, 1);
+                    score += 100;
+                    scoreEl.innerText = score;
+                    break; 
+                }
+            }
+
+            if (!enemies.includes(e)) continue;
+            
+            if (e.position.distanceTo(player.position) < 1.5) {
+                scene.remove(e);
+                enemies.splice(i, 1);
+                health -= 20;
+                healthEl.innerText = health;
+                if (health <= 0) endGame();
+            }
+
+            if (e.position.z > player.position.z + 5) {
+                scene.remove(e);
+                enemies.splice(i, 1);
+            }
+        }
+        
+        stars.position.z = player.position.z; 
+        
+        requestAnimationFrame(update);
+        renderer.render(scene, camera);
+    }
+
+    function endGame() {
+        gameOver = true;
+        finalScoreEl.innerText = score;
+        gameoverEl.style.display = 'block';
+    }
+
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    update();
+</script>
+
+</body>
+</html>
